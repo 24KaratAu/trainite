@@ -3,12 +3,14 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import torch
 import yaml
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from trainite.config.base import (
     DataConfigBase,
+    LoRAConfig,
     DatasetConfig,
     LossConfig,
     ModelConfig,
@@ -20,6 +22,7 @@ from trainite.config.base import (
     TrainerConfig,
 )
 from trainite.shared.utils import (
+    apply_lora,
     create_accelerator,
     create_run_dir,
     get_target,
@@ -263,3 +266,44 @@ def test_loaded_list_config_can_be_dumped(tmp_path):
     dump_config(config, output)
 
     assert yaml.safe_load(output.read_text())["layer_types"] == ["sliding", "global"]
+
+
+class TwoLayerModel(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.fc1 = torch.nn.Linear(4, 8)
+        self.fc2 = torch.nn.Linear(8, 4)
+
+    def forward(self, x):
+        return self.fc2(torch.relu(self.fc1(x)))
+
+
+def _save_base_checkpoint(tmp_path: Path) -> tuple[TwoLayerModel, Path]:
+    torch.manual_seed(0)
+    base = TwoLayerModel()
+    path = tmp_path / "base.pt"
+    torch.save({"model": base.state_dict()}, path)
+    return base, path
+
+
+@pytest.mark.parametrize("algo", ["lora", "loha", "lokr"])
+@pytest.mark.parametrize("target_names, expected_wrapped", [(["fc1"], 1), (["fc1", "fc2"], 2), ([r"fc\d"], 2)])
+def test_apply_lora(tmp_path, target_names, expected_wrapped, algo):
+    base, path = _save_base_checkpoint(tmp_path)
+    config = LoRAConfig(base_checkpoint=str(path), target_names=target_names, algo=algo)
+    model = apply_lora(TwoLayerModel(), config, "cpu")
+
+    assert len(model.lora_adapter.loras) == expected_wrapped
+    # Adapters start as a no-op, so the model behaves exactly like the loaded checkpoint
+    x = torch.randn(3, 4)
+    torch.testing.assert_close(model(x), base(x))
+    # Only adapter parameters are trainable, and they are part of the model's state_dict
+    trainable = {name for name, p in model.named_parameters() if p.requires_grad}
+    assert trainable and all(name.startswith("lora_adapter.") for name in trainable)
+    assert any(key.startswith("lora_adapter.") for key in model.state_dict())
+
+
+def test_apply_lora_rejects_unmatched_target_names(tmp_path):
+    _, path = _save_base_checkpoint(tmp_path)
+    with pytest.raises(ValueError, match="matched no modules"):
+        apply_lora(TwoLayerModel(), LoRAConfig(base_checkpoint=str(path), target_names=["missing"]), "cpu")

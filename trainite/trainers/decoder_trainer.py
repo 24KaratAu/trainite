@@ -17,6 +17,7 @@ from torch.utils.data import DataLoader
 from trainite.config.base import ProjectConfig, TrainerConfig
 
 from trainite.shared.utils import (
+    apply_lora,
     attach_early_stopping,
     attach_lr_scheduler,
     build_dataloaders,
@@ -117,7 +118,11 @@ class Trainer:
         self.model = build_model(
             config.model, self.device, vocab_size=self.tokenizer.vocab_size, pad_token_id=self.tokenizer.pad_token_id
         )
-        self.optimizer = instantiate(config.optimizer, params=self.model.parameters())
+        trainable_params = list(self.model.parameters())
+        if config.lora is not None:
+            self.model = apply_lora(self.model, config.lora, self.device)
+            trainable_params = [p for p in self.model.parameters() if p.requires_grad]
+        self.optimizer = instantiate(config.optimizer, params=trainable_params)
         self.epochs: int = self.trainer_config.epochs
         self.grad_clip_norm: float | None = self.trainer_config.grad_clip_norm
         (
@@ -162,6 +167,12 @@ class Trainer:
         self.logger = setup_console_logger(
             self.run_dir, self.trainer, self.trainer_config.log_every_steps, self.optimizer
         )
+        if config.lora is not None:
+            self.logger.info(
+                "LoRA: training %d of %d parameters",
+                sum(p.numel() for p in trainable_params),
+                sum(p.numel() for p in self.model.parameters()),
+            )
 
         # Attach learning rate scheduler
         attach_lr_scheduler(self.trainer, self.optimizer, self.total_iters, config.optimizer.lr)

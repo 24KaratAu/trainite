@@ -89,6 +89,16 @@ class DataWithAutoSplit(BaseModel):
     test: SplitConfig | None = None
 
 
+class LoRAConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    base_checkpoint: str
+    # Regexes matched with re.match against module names, e.g. "blocks.0.attention.qkv_projection".
+    target_names: list[str] = Field(min_length=1)
+    rank: int = Field(default=8, gt=0)
+    alpha: float = Field(default=16.0, gt=0.0)
+    algo: Literal["lora", "loha", "lokr"] = "lora"
+
+
 class ProjectConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
     project_name: str
@@ -102,6 +112,7 @@ class ProjectConfig(BaseModel):
     logger: Literal["tensorboard", "clearml"] = "tensorboard"
     seed: int = 42
     device: str | None = None
+    lora: LoRAConfig | None = None
 
     def __str__(self) -> str:
         data = self.model_dump(by_alias=True, polymorphic_serialization=True)

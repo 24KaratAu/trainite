@@ -115,6 +115,8 @@ Note that `dataloader` blocks accept standard PyTorch `DataLoader` options (such
 
 **`device`** — `cpu`, `cuda`, or `null` to let Trainite pick automatically via PyTorch-Ignite's distributed utilities.
 
+**`lora`** — Optional LoRA fine-tuning of a trained model: `base_checkpoint`, `target_names` (regexes for the layers to adapt), `rank`, `alpha`, and `algo` (`lora`, `loha`, or `lokr`). The base weights are frozen and only the adapters are trained. Set to `null` (default) for normal training. Requires `lycoris-lora`. See the trainer section of your generated project's README for details.
+
 **`sweep`** — Optional grid-search configuration. Specify the parameters to explore using the same nested structure as the main configuration, with a list of candidate values for each parameter. Trainite generates and runs every combination of the specified values, while parameters not included in sweep retain their base configuration values
 
 ### Starter component choices

@@ -19,6 +19,7 @@ from trainite.config.base import (
     DataConfigBase,
     DataLoaderConfig,
     DataWithAutoSplit,
+    LoRAConfig,
     LossConfig,
     OptimizerConfig,
     OutputConfig,
@@ -1133,3 +1134,31 @@ def test_causal_lm_collate_fn_pack_rejects_oversized_item():
     )
     with pytest.raises(ValueError, match="exceeds pack max_seq_len=3"):
         collate([item])
+
+
+def test_decoder_trainer_lora_trains_only_adapters(project_config, temp_run_dir):
+    torch.manual_seed(0)
+    base_state = SimpleModel(vocab_size=10, hidden_size=8).state_dict()
+    base_checkpoint = temp_run_dir / "base.pt"
+    torch.save({"model": base_state}, base_checkpoint)
+    project_config.lora = LoRAConfig(base_checkpoint=str(base_checkpoint), target_names=["fc"])
+    project_config.data.test = SplitConfig(
+        dataset=cc(SimpleDataset, size=4, seq_len=4, vocab_size=10),
+        dataloader=DataLoaderConfig(batch_size=4, num_workers=0),
+    )
+
+    trainer = create_trainer_from_config(project_config)
+    model = trainer.accelerator.unwrap_model(trainer.model)
+    adapter_params = {id(p) for p in model.lora_adapter.parameters()}
+    optimized = [p for group in trainer.optimizer.param_groups for p in group["params"]]
+    assert optimized and all(id(p) in adapter_params for p in optimized)
+    assert "LoRA: training" in (trainer.run_dir / "output.log").read_text()
+
+    trainer.run()  # also runs test(), which reloads the best checkpoint into the LoRA model
+
+    # Base weights stay frozen, and the saved checkpoint includes the adapter
+    for name, value in base_state.items():
+        torch.testing.assert_close(model.state_dict()[name].cpu(), value)
+    assert trainer.best_checkpoint is not None
+    saved = torch.load(trainer.best_checkpoint.last_checkpoint, map_location="cpu", weights_only=True)["model"]
+    assert any(key.startswith("lora_adapter.") for key in saved)

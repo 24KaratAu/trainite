@@ -182,6 +182,32 @@ def build_model(model_config: Any, device: str | torch.device, **kwargs) -> nn.M
     return model
 
 
+# Loads trained weights into the model, freezes them, and attaches trainable LyCORIS adapters.
+def apply_lora(model: nn.Module, lora_config: Any, device: str | torch.device) -> nn.Module:
+    # Imported here so projects that don't use LoRA don't need lycoris-lora installed.
+    try:
+        from lycoris import LycorisNetwork, create_lycoris
+    except ImportError as e:
+        raise ImportError("LoRA fine-tuning requires lycoris-lora: run `uv add lycoris-lora`") from e
+
+    checkpoint = torch.load(lora_config.base_checkpoint, map_location=device, weights_only=True)
+    model.load_state_dict(checkpoint["model"])
+    model.requires_grad_(False)
+
+    # An empty target_module stops LyCORIS from wrapping every Linear/Norm layer by default.
+    LycorisNetwork.apply_preset({"target_module": [], "target_name": list(lora_config.target_names)})
+    network = create_lycoris(
+        model, 1.0, linear_dim=lora_config.rank, linear_alpha=lora_config.alpha, algo=lora_config.algo
+    )
+    if not network.loras:
+        raise ValueError(f"LoRA target_names {lora_config.target_names} matched no modules in the model")
+    network.apply_to()
+    # Registered as a submodule so state_dict(), .to(), Accelerate and checkpointing include the adapters.
+    model.add_module("lora_adapter", network)
+    model.to(device)
+    return model
+
+
 def build_dataset(dataset_config: Any, transform_config: Any, tokenizer: Any) -> Dataset:
     ds = get_target(dataset_config.target)
     dataset = instantiate(

@@ -106,6 +106,27 @@ Batch construction config (`trainite init` populates `_target_: trainer.CausalLM
 - `pack`: when `true`, packs multiple training sequences into shared rows using First-Fit Decreasing bin-packing and emits `position_ids` (resetting at each sequence boundary) plus a `doc_mask` isolating attention per packed sequence. Validation, test, and training-set metric evaluation stay left-padded.
 - `max_seq_len`: maximum packed sequence length per row when `pack` is `true` (optional; defaults to the longest item in each batch). Raises an error if a training item exceeds this length.
 
+## LoRA fine-tuning
+
+To fine-tune an already trained model with low-rank adapters (via [LyCORIS](https://github.com/KohakuBlueleaf/LyCORIS)) instead of updating all its weights, add a `lora` block:
+
+```yaml
+lora:
+  base_checkpoint: outputs/<run_name>/<timestamp>/best.pt  # checkpoint of the model to adapt
+  target_names:  # regexes matched against module names
+    - '.*qkv_projection$'
+    - '.*attention\.out$'
+  rank: 8
+  alpha: 16
+  algo: lora  # lora, loha, or lokr
+```
+
+The base weights are loaded and frozen, and only the adapters are trained. The adapters start as a no-op, so before training the model behaves exactly like the checkpoint. Checkpoints saved during LoRA training contain the base weights and the adapters.
+
+`target_names` depends on the model: `qkv_projection` and `out` are the attention layers of `rope_transformer` and `basic_transformer`; `q_proj`, `k_proj`, `v_proj` and `o_proj` are those of the Gemma models. Run `print(model)` to see all module names.
+
+LoRA needs `lycoris-lora`, which is not installed by default: run `uv add lycoris-lora`.
+
 ## Distributed Training (Multi-GPU)
 
 `Trainer` uses [Hugging Face Accelerate](https://huggingface.co/docs/accelerate/index) to scale seamlessly across multiple GPUs without code changes.

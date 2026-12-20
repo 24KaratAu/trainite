@@ -10,6 +10,7 @@ from trainite.config.base import (
     LossConfig,
     SplitConfig,
     DatasetConfig,
+    LoRAConfig,
     TrainerConfig,
     ModelConfig,
     PreprocessorConfig,
@@ -187,6 +188,10 @@ def test_base_configs_require_target(cfg_cls):
             },
         ),
         (
+            LoRAConfig,
+            {"base_checkpoint": "best.pt", "target_names": ["fc"]},
+        ),
+        (
             ProjectConfig,
             {
                 "project_name": "test",
@@ -248,3 +253,22 @@ def test_nested_configs_preserve_extra_fields():
     assert data.train.transform.model_extra == extra
     assert data.train.dataloader.model_extra == extra
     assert data.val.dataset.model_extra == extra
+
+
+def test_lora_config_defaults():
+    cfg = LoRAConfig(base_checkpoint="best.pt", target_names=["fc"])
+    assert (cfg.rank, cfg.alpha, cfg.algo) == (8, 16.0, "lora")
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"target_names": []},
+        {"target_names": ["fc"], "rank": 0},
+        {"target_names": ["fc"], "alpha": 0.0},
+        {"target_names": ["fc"], "algo": "dora"},
+    ],
+)
+def test_lora_config_rejects_invalid_values(kwargs):
+    with pytest.raises(ValidationError):
+        LoRAConfig(base_checkpoint="best.pt", **kwargs)
